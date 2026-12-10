@@ -1,7 +1,7 @@
-// Lógica de la aplicación Comandas Local-First
+// Lógica de la aplicación Comandas Local-First con sincronización HTTP (MockAPI)
 
 const STORAGE_KEY = 'comandas_local_first_v1';
-const SEED_URL = 'data/comandas.json';
+const API_URL = 'https://6b1ace229db001fe3a89ecc9.mockapi.io/comandas';
 const ESTADOS_VALIDOS = ['Pendiente', 'En preparación', 'Servida'];
 
 const ESTADOS_CLASS = {
@@ -12,19 +12,43 @@ const ESTADOS_CLASS = {
 
 const state = {
   comandas: [],
+  isSyncing: false,
 };
 
 /**
- * Normaliza un registro de comanda recibido desde JSON o localStorage.
+ * Genera un identificador temporal único para comandas creadas offline.
+ */
+function createLocalId() {
+  return `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/**
+ * Normaliza un registro de comanda recibido desde la API remota o localStorage.
  */
 function normalizeComanda(raw, fallbackId) {
+  const id =
+    raw?.id !== undefined && raw?.id !== null && String(raw.id).trim() !== ''
+      ? String(raw.id).trim()
+      : String(fallbackId);
   const estado = ESTADOS_VALIDOS.includes(raw?.estado) ? raw.estado : 'Pendiente';
+  const sincronizado = Boolean(raw?.sincronizado);
+
+  let pendienteAccion = null;
+  if (!sincronizado) {
+    if (raw?.pendienteAccion === 'POST' || raw?.pendienteAccion === 'PUT') {
+      pendienteAccion = raw.pendienteAccion;
+    } else {
+      pendienteAccion = id.startsWith('local-') ? 'POST' : 'PUT';
+    }
+  }
+
   return {
-    id: typeof raw?.id === 'number' && Number.isFinite(raw.id) ? raw.id : fallbackId,
+    id,
     mesa: typeof raw?.mesa === 'string' ? raw.mesa.trim() : '',
     plato: typeof raw?.plato === 'string' ? raw.plato.trim() : '',
     estado,
-    sincronizado: Boolean(raw?.sincronizado),
+    sincronizado,
+    pendienteAccion,
   };
 }
 
@@ -42,7 +66,7 @@ function readStoredComandas() {
       return [];
     }
     return parsed
-      .map((item, idx) => normalizeComanda(item, idx + 1))
+      .map((item, idx) => normalizeComanda(item, `local-migrated-${idx + 1}`))
       .filter((item) => item.mesa && item.plato);
   } catch (error) {
     console.warn('No se pudo leer localStorage; se usará lista vacía.', error);
@@ -55,17 +79,6 @@ function readStoredComandas() {
  */
 function saveComandas(comandas) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(comandas));
-}
-
-/**
- * Calcula un identificador numérico único que evita colisiones con los datos semilla.
- */
-function getNextId(comandas) {
-  const maxId = comandas.reduce((max, item) => {
-    const numericId = Number(item.id);
-    return Number.isFinite(numericId) && numericId > max ? numericId : max;
-  }, 0);
-  return maxId + 1;
 }
 
 /**
@@ -92,7 +105,7 @@ function hideBanner() {
 }
 
 /**
- * Carga la semilla desde data/comandas.json únicamente en la primera visita.
+ * Carga la semilla desde API_URL únicamente en la primera visita.
  */
 async function loadInitialComandas() {
   const stored = readStoredComandas();
@@ -101,13 +114,13 @@ async function loadInitialComandas() {
   }
 
   try {
-    const response = await fetch(SEED_URL);
+    const response = await fetch(API_URL);
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
     }
     const data = await response.json();
     if (!Array.isArray(data)) {
-      throw new Error('Formato inválido en comandas.json');
+      throw new Error('Formato inválido recibido desde la API');
     }
 
     const seeded = data
@@ -117,9 +130,9 @@ async function loadInitialComandas() {
     saveComandas(seeded);
     return seeded;
   } catch (error) {
-    console.error('Error al cargar la semilla inicial:', error);
+    console.error('Error al cargar los datos iniciales desde API_URL:', error);
     showBanner(
-      'No se pudieron cargar los datos iniciales desde data/comandas.json (abre la app mediante un servidor local). Puedes seguir creando comandas en modo local.',
+      'No se pudieron cargar los datos iniciales desde el servidor remoto. Puedes seguir creando comandas en modo local y sincronizarlas cuando vuelva la conexión.',
       'error'
     );
     return [];
@@ -134,7 +147,7 @@ function createComandaCard(comanda) {
 
   const card = document.createElement('article');
   card.className = `comanda-card ${estadoClass}`;
-  card.dataset.comandaId = String(comanda.id);
+  card.dataset.comandaId = comanda.id;
 
   const info = document.createElement('div');
   info.className = 'comanda-info';
@@ -176,7 +189,7 @@ function createComandaCard(comanda) {
   const select = document.createElement('select');
   select.id = selectId;
   select.className = 'estado-select';
-  select.dataset.comandaId = String(comanda.id);
+  select.dataset.comandaId = comanda.id;
 
   ESTADOS_VALIDOS.forEach((estadoOption) => {
     const option = document.createElement('option');
@@ -271,11 +284,12 @@ function handleFormSubmit(event) {
   hideBanner();
 
   const nuevaComanda = {
-    id: getNextId(state.comandas),
+    id: createLocalId(),
     mesa,
     plato,
     estado: 'Pendiente',
     sincronizado: false,
+    pendienteAccion: 'POST',
   };
 
   state.comandas.push(nuevaComanda);
@@ -295,7 +309,7 @@ function handleEstadoChange(event) {
   const select = event.target.closest('.estado-select');
   if (!select) return;
 
-  const comandaId = Number(select.dataset.comandaId);
+  const comandaId = select.dataset.comandaId;
   const nuevoEstado = select.value;
   if (!ESTADOS_VALIDOS.includes(nuevoEstado)) return;
 
@@ -304,6 +318,7 @@ function handleEstadoChange(event) {
 
   target.estado = nuevoEstado;
   target.sincronizado = false;
+  target.pendienteAccion = target.pendienteAccion === 'POST' ? 'POST' : 'PUT';
 
   hideBanner();
   saveComandas(state.comandas);
@@ -311,27 +326,104 @@ function handleEstadoChange(event) {
 }
 
 /**
- * Marca todas las comandas como sincronizadas y persiste el resultado.
+ * Envía una comanda pendiente al servidor remoto usando POST o PUT.
  */
-function handleSimularSincronizacion() {
-  const pendingCount = state.comandas.filter((item) => !item.sincronizado).length;
+async function syncSingleComanda(comanda) {
+  const isPost = comanda.pendienteAccion === 'POST' || comanda.id.startsWith('local-');
+  const url = isPost ? API_URL : `${API_URL}/${encodeURIComponent(comanda.id)}`;
+  const method = isPost ? 'POST' : 'PUT';
 
+  const response = await fetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mesa: comanda.mesa,
+      plato: comanda.plato,
+      estado: comanda.estado,
+      sincronizado: true,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+
+  const saved = await response.json();
+  const remoteId =
+    saved?.id !== undefined && saved?.id !== null && String(saved.id).trim() !== ''
+      ? String(saved.id).trim()
+      : comanda.id;
+
+  return {
+    ...comanda,
+    id: remoteId,
+    sincronizado: true,
+    pendienteAccion: null,
+  };
+}
+
+/**
+ * Sincroniza con API_URL las comandas pendientes y maneja errores de red.
+ */
+async function handleSincronizar() {
+  if (state.isSyncing) return;
+
+  const pendingCount = state.comandas.filter((item) => !item.sincronizado).length;
   if (pendingCount === 0) {
     showBanner('Todas las comandas ya están sincronizadas.', 'info');
     return;
   }
 
-  state.comandas = state.comandas.map((item) => ({
-    ...item,
-    sincronizado: true,
-  }));
+  const syncBtn = document.getElementById('sync-btn');
+  state.isSyncing = true;
+  if (syncBtn) {
+    syncBtn.disabled = true;
+    syncBtn.textContent = 'Sincronizando...';
+  }
 
-  saveComandas(state.comandas);
-  renderComandas();
-  showBanner(
-    `Sincronización simulada: ${pendingCount} ${pendingCount === 1 ? 'comanda marcada' : 'comandas marcadas'} como sincronizadas.`,
-    'success'
-  );
+  let syncedCount = 0;
+  let failedCount = 0;
+
+  try {
+    for (let i = 0; i < state.comandas.length; i += 1) {
+      const current = state.comandas[i];
+      if (current.sincronizado) continue;
+
+      try {
+        const updated = await syncSingleComanda(current);
+        state.comandas[i] = updated;
+        saveComandas(state.comandas);
+        renderComandas();
+        syncedCount += 1;
+      } catch (error) {
+        console.error(`Error sincronizando la comanda ${current.id}:`, error);
+        failedCount += 1;
+      }
+    }
+  } finally {
+    state.isSyncing = false;
+    if (syncBtn) {
+      syncBtn.disabled = false;
+      syncBtn.textContent = 'Sincronizar';
+    }
+  }
+
+  if (failedCount === 0) {
+    showBanner(
+      `Sincronización completada: ${syncedCount} ${syncedCount === 1 ? 'comanda sincronizada' : 'comandas sincronizadas'} con el servidor.`,
+      'success'
+    );
+  } else if (syncedCount > 0) {
+    showBanner(
+      `Sincronización parcial: ${syncedCount} sincronizada(s) y ${failedCount} pendiente(s) por fallo de red o servidor. Tus cambios locales siguen guardados.`,
+      'error'
+    );
+  } else {
+    showBanner(
+      'No se pudo conectar con el servidor para sincronizar. Tus cambios locales permanecen guardados como pendientes.',
+      'error'
+    );
+  }
 }
 
 /**
@@ -357,7 +449,7 @@ async function initApp() {
     listEl.addEventListener('change', handleEstadoChange);
   }
   if (syncBtn) {
-    syncBtn.addEventListener('click', handleSimularSincronizacion);
+    syncBtn.addEventListener('click', handleSincronizar);
   }
 
   state.comandas = await loadInitialComandas();
