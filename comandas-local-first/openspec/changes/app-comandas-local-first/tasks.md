@@ -2,8 +2,8 @@
 
 ## 1. Estructura HTML y estilos base
 
-- [ ] 1.1 Estructurar `index.html` con cabecera (título, resumen de pendientes y botón `"Simular sincronización"`), formulario de alta (`mesa`, `plato`) y contenedor del listado de comandas, verificando que los IDs y atributos `aria`/`required` permiten operar el formulario y el listado sin errores en consola.
-- [ ] 1.2 Diseñar `styles.css` con layout limpio y responsive, diferenciación visual por estado (`Pendiente`, `En preparación`, `Servida`) y estilo destacado para la etiqueta `"Pendiente de sincronizar"`, verificando visualmente en escritorio y móvil que no haya desbordamientos ni solapamientos.
+- [x] 1.1 Estructurar `index.html` con cabecera (título, resumen de pendientes y botón `"Simular sincronización"`), formulario de alta (`mesa`, `plato`) y contenedor del listado de comandas, verificando que los IDs y atributos `aria`/`required` permiten operar el formulario y el listado sin errores en consola.
+- [x] 1.2 Diseñar `styles.css` con layout limpio y responsive, diferenciación visual por estado (`Pendiente`, `En preparación`, `Servida`) y estilo destacado para la etiqueta `"Pendiente de sincronizar"`, verificando visualmente en escritorio y móvil que no haya desbordamientos ni solapamientos.
 
 ## 2. Capa de persistencia local-first y semilla inicial
 
