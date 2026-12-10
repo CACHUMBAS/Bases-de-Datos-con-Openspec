@@ -1,0 +1,16 @@
+[
+  {
+    "id": 1,
+    "mesa": "Mesa 2",
+    "plato": "Milanesa completa",
+    "estado": "Pendiente",
+    "sincronizado": true
+  },
+  {
+    "id": 2,
+    "mesa": "Mesa 5",
+    "plato": "Agua mineral",
+    "estado": "Servida",
+    "sincronizado": true
+  }
+]
